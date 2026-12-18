@@ -1,0 +1,433 @@
+% instead of amberg, the option weiden oder amwen can be given. This changes the title backround
+% lecture argument adds the subtitle to the footline
+% other formats possible, e.g. aspectratio=43 or aspectration=169
+\documentclass[aspectratio=169, lecture, amberg]{OTHAWbeamer}
+\let\Tiny=\tiny
+
+\usepackage[absolute,overlay]{textpos} % for absolute positioning
+\usepackage{xcolor}                    % for color
+\usepackage{hyperref}                 % for clickable link
+\setlength{\TPHorizModule}{\paperwidth}
+\setlength{\TPVertModule}{\paperheight}
+\usepackage{etex}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{tikz}
+\usetikzlibrary{positioning, arrows.meta}
+\usepackage[utf8]{inputenc}
+\usepackage[ngerman, english]{babel}
+\usepackage[
+backend=biber,
+style=ieee,
+sorting=none
+]{biblatex}
+\usepackage{multirow}
+\usepackage{graphicx} % for \resizebox
+
+\title[VQ-VAE-2]{VQ-VAE-2}
+\subtitle{Generating Diverse High-Fidelity Images with VQ-VAE-2}
+\author[Dubey]{Tanay Dubey}
+\place{OTH Amberg}
+\date{{\selectlanguage{english}\today}}
+
+\addbibresource{literature.bib}
+
+\begin{document}
+
+% =========================================================================
+% SLIDE 1: TITLE PAGE (+ OUTLINE)
+% =========================================================================
+\maketitle
+
+\frame{
+\frametitle{Table of Content / Outline}
+\tableofcontents
+}
+
+% =========================================================================
+% SLIDE 2: MOTIVATION & OBJECTIVE
+% =========================================================================
+\section{Motivation \& Objective}
+
+\begin{frame}
+\frametitle<1->{Motivation \& Objective}
+\framesubtitle<1->{Why we need VQ-VAE-2}
+
+\begin{minipage}{0.54\linewidth}
+\begin{itemize}
+  \item<2-> \textbf{Goal:} Generate sharp, high-res images without losing variety.
+  \item<3-> \textbf{GANs (e.g., BigGAN):} Make sharp images, \textbf{but} repeat similar outputs (mode collapse) and have no test-set score.
+  \item<4-> \textbf{Pixel Likelihood Models:} Keep all variety and give a test score, \textbf{but} waste effort on tiny invisible details and sample very slowly.
+\end{itemize}
+\end{minipage}
+\hfill
+\begin{minipage}{0.42\linewidth}
+\centering
+\only<2->{%
+\includegraphics[width=\linewidth,height=0.68\textheight,keepaspectratio]{images/butterfly.jpg}
+}
+\end{minipage}
+
+\only<2->{%
+\begin{textblock*}{0.45\paperwidth}(0.62\paperwidth,0.90\paperheight)
+    {\tiny\color{gray}Paper: \href{https://arxiv.org/abs/1906.00446}{Razavi, van den Oord \& Vinyals (DeepMind, 2019)}}
+\end{textblock*}
+}
+\end{frame}
+
+% =========================================================================
+% SLIDE 3: HIGH-LEVEL SOLUTION & PIPELINE FLOWCHART
+% =========================================================================
+\section{Solution \& Pipeline Flowchart}
+
+\begin{frame}
+\frametitle<1->{High-Level Solution \& Pipeline Flowchart}
+\framesubtitle<1->{Compress first, generate in latent space, then decode}
+
+\begin{itemize}
+  \scriptsize
+  \item<1-> \textbf{$>30\times$ Compression:} Like JPEG, drops tiny pixel details $\rightarrow$ $\mathbf{30\times}$ faster training \& sampling.
+  \item<1-> \textbf{Two Levels + Fast Decoder:} Top code learns overall shape; bottom code adds fine texture.
+  \item<1-> \textbf{Classifier Filter:} Drops weak samples at the end to boost visual quality.
+\end{itemize}
+
+\vspace{0.3cm}
+\begin{center}
+\begin{tikzpicture}[scale=0.90, transform shape,
+    box/.style={draw=gray!80, fill=white, rounded corners=4pt, minimum width=2.3cm, minimum height=0.8cm, align=center, font=\tiny\bfseries},
+    s1/.style={box, draw=orange!85!black, fill=orange!15},
+    ext/.style={box, draw=cyan!80!black, fill=cyan!12},
+    s2/.style={box, draw=blue!80!black, fill=blue!12},
+    outb/.style={box, draw=green!65!black, fill=green!14},
+    arr/.style={-{Stealth[scale=0.9]}, thick, gray!85}
+]
+    %% Step 1: Stage 1 VQ-VAE
+    \only<1->{\node[s1] (img) at (-5.2, 1.1) {1. Image $x$\\($256\times 256$)};}
+    \only<1->{\node[s1] (vq) at (-2.0, 1.1) {Stage 1: VQ-VAE\\Encode + Quantize};}
+    \only<1->{\node[s1] (dec1) at (1.2, 1.1) {Fast Decoder\\Reconstruct $\hat{x}$};}
+    \only<1->{\draw[arr] (img) -- (vq);}
+    \only<1->{\draw[arr] (vq) -- (dec1);}
+
+    %% Step 2: Code Extraction
+    \only<2->{\node[ext, minimum width=4.4cm] (codes) at (-2.0, -0.05) {2. Save Frozen Codes ($e_{\text{top}}, e_{\text{bot}}$)};}
+    \only<2->{\draw[arr, dashed, cyan!80!black] (vq) -- (codes);}
+
+    %% Step 3: Stage 2 Priors
+    \only<3->{\node[s2] (ptop) at (-3.6, -1.2) {3a. Top PixelSNAIL\\($32\times 32$, Attn)};}
+    \only<3->{\node[s2] (pbot) at (-0.4, -1.2) {3b. Bottom PixelSNAIL\\($64\times 64$, uses Top)};}
+    \only<3->{\draw[arr, blue!80!black] (codes.south) -- (ptop.north);}
+    \only<3->{\draw[arr, blue!80!black] (codes.south) -- (pbot.north);}
+    \only<3->{\draw[arr, blue!80!black] (ptop.east) -- (pbot.west);}
+
+    %% Step 4: Sample & Decode
+    \only<4->{\node[outb] (samp) at (2.8, -1.2) {4. Sample $\hat{e}_t \rightarrow \hat{e}_b$\\+ Decode Image};}
+    \only<4->{\draw[arr, green!65!black] (pbot.east) -- (samp.west);}
+
+    %% Step 5: Rejection Sampling
+    \only<5->{\node[outb] (crit) at (5.8, -1.2) {5. Classifier Filter\\(Keep Best Samples)};}
+    \only<5->{\draw[arr, green!65!black] (samp.east) -- (crit.west);}
+\end{tikzpicture}
+\end{center}
+\end{frame}
+
+% =========================================================================
+% SLIDE 4: VQ-VAE-2 ARCHITECTURE, FLOWCHART & TRAINING
+% =========================================================================
+\section{VQ-VAE-2 \& PixelSNAIL Architectures}
+
+\begin{frame}
+\frametitle<1->{VQ-VAE-2 Architecture, Flowchart \& Training}
+\framesubtitle<1->{Two-level compression and how discrete codes are trained}
+
+\begin{minipage}{0.53\textwidth}
+\centering
+\begin{tikzpicture}[scale=0.80, transform shape,
+    b/.style={draw=gray!80, fill=white, rounded corners=3pt, minimum width=1.55cm, minimum height=0.65cm, align=center, font=\scriptsize\bfseries},
+    vq/.style={b, draw=orange!85!black, fill=orange!18},
+    arr/.style={-{Stealth[scale=0.9]}, thick, gray!85}
+]
+    \node[b, fill=gray!12] (x) at (0, -2.2) {Input $x$\\$256\times 256$};
+    \node[b] (eb) at (2.1, -2.2) {$E_{\text{bottom}}$\\($\downarrow 4\times$)};
+    \node[b] (et) at (2.1, 0) {$E_{\text{top}}$\\($\downarrow 2\times$)};
+    \node[vq] (vqt) at (4.2, 0) {VQ Top\\$32\times 32$};
+    \node[b] (dt) at (4.2, -1.1) {Up\\($\uparrow 2\times$)};
+    \node[vq] (vqb) at (4.2, -2.2) {VQ Bot.\\$64\times 64$};
+    \node[b, draw=blue!80!black, fill=blue!12] (dec) at (6.3, -1.1) {Decoder\\$D(e_t,e_b)$};
+    \node[b, draw=green!65!black, fill=green!14] (xh) at (6.3, -2.2) {Recon $\hat{x}$\\$256\times 256$};
+
+    \draw[arr] (x) -- (eb);
+    \draw[arr] (eb) -- (et);
+    \draw[arr] (et) -- (vqt);
+    \draw[arr] (vqt) -- (dt);
+    \draw[arr] (dt) -- (vqb);
+    \draw[arr] (eb) -- node[below, font=\tiny] {concat} (vqb);
+    \draw[arr] (vqt.east) -| (dec.north);
+    \draw[arr] (vqb.east) -| (dec.south);
+    \draw[arr] (dec) -- (xh);
+\end{tikzpicture}
+\end{minipage}
+\hfill
+\begin{minipage}{0.44\textwidth}
+\scriptsize
+\begin{itemize}
+  \item<2-> \textbf{Quantize:} Picks the nearest codebook vector ($K=512$, dim $=64$).
+  \item<3-> \textbf{Bottom Uses Top:} $E_{\text{bot}}(x, e_{\text{top}})$ combines pixels and top codes so each level learns different details.
+  \item<4-> \textbf{Loss:} $\|x-D(e)\|_2^2 + \|sg[E(x)]-e\|_2^2 + \beta\|sg[e]-E(x)\|_2^2$ ($\beta=0.25$).
+  \item<5-> \textbf{EMA + Straight-Through:} Codebook updates via moving averages ($\gamma=0.99$); gradients skip $\arg\min$ straight to encoder.
+\end{itemize}
+\end{minipage}
+
+\only<1->{%
+\begin{textblock*}{\paperwidth}(0.68\paperwidth,0.90\paperheight)
+    {\tiny\color{gray}Source: \href{https://arxiv.org/abs/1906.00446}{Razavi et al., 2019 (Fig. 2a \& Sec. 2.1)}}
+\end{textblock*}
+}
+\end{frame}
+
+% =========================================================================
+% SLIDE 5: PIXELSNAIL PRIOR ARCHITECTURE & FLOWCHART
+% =========================================================================
+\begin{frame}
+\frametitle<1->{PixelSNAIL Prior Architecture \& Flowchart}
+\framesubtitle<1->{Generating top and bottom codes one token at a time}
+
+\begin{minipage}{0.44\textwidth}
+\centering
+\begin{tikzpicture}[scale=0.80, transform shape,
+    b/.style={draw=gray!80, fill=white, rounded corners=3pt, minimum width=3.4cm, minimum height=0.62cm, align=center, font=\scriptsize\bfseries},
+    topb/.style={b, draw=blue!80!black, fill=blue!12},
+    botb/.style={b, draw=cyan!80!black, fill=cyan!12},
+    arr/.style={-{Stealth[scale=0.9]}, thick, gray!85}
+]
+    \node[b, draw=orange!85!black, fill=orange!18] (lbl) at (0, 2.2) {Class Label $y$};
+    \node[topb] (ptop) at (0, 1.0) {Top Prior ($32\times 32$)\\Causal Conv + Self-Attention};
+    \node[b, fill=gray!12] (etop) at (0, -0.25) {Sampled $e_{\text{top}}$ ($32\times 32$)};
+    \node[botb] (cond) at (0, -1.35) {Conditioning Stack (20 ResBlocks)};
+    \node[botb] (pbot) at (0, -2.5) {Bottom Prior ($64\times 64$)\\Causal Conv Only (No Attention)};
+
+    \draw[arr] (lbl) -- (ptop);
+    \draw[arr] (ptop) -- (etop);
+    \draw[arr] (etop) -- (cond);
+    \draw[arr] (cond) -- (pbot);
+    \draw[arr, dashed] (lbl.east) -- ++(0.9,0) |- (pbot.east);
+\end{tikzpicture}
+\end{minipage}
+\hfill
+\begin{minipage}{0.53\textwidth}
+\scriptsize
+\begin{itemize}
+  \item<2-> \textbf{Step-by-Step Prediction:} Predicts each code token from all earlier tokens in raster order.
+  \item<3-> \textbf{Top Prior ($32\times 32$):} Uses self-attention (8 heads) so far-apart regions (like left \& right eyes) match.
+  \item<4-> \textbf{Bottom Prior ($64\times 64$):} Drops attention to save memory; guided by the top code through a deep conditioning stack.
+  \item<5-> \textbf{Trained Separately:} Each prior uses 100\% of GPU memory on its own.
+\end{itemize}
+\end{minipage}
+
+\only<1->{%
+\begin{textblock*}{\paperwidth}(0.68\paperwidth,0.90\paperheight)
+    {\tiny\color{gray}Source: \href{https://arxiv.org/abs/1906.00446}{Razavi et al., 2019 (Fig. 2b \& Sec. 3.2)}}
+\end{textblock*}
+}
+\end{frame}
+
+% =========================================================================
+% SLIDE 6: DATASET DETAILS
+% =========================================================================
+\section{Datasets \& Training Details}
+
+\begin{frame}
+\frametitle<1->{Datasets Used}
+\framesubtitle<1->{Testing diversity on ImageNet and long-range structure on FFHQ}
+
+\begin{minipage}{0.48\textwidth}
+\only<2->{%
+\textbf{ImageNet ($256\times 256$):}
+\begin{itemize}
+  \scriptsize
+  \item \textbf{1,000 object classes} (class-conditional).
+  \item Uses a \textbf{2-level} hierarchy ($32^2$ top, $64^2$ bottom).
+  \item Tests whether the model covers all modes without collapsing like GANs.
+\end{itemize}
+}
+\end{minipage}
+\hfill
+\begin{minipage}{0.48\textwidth}
+\only<3->{%
+\textbf{FFHQ Faces ($1024\times 1024$):}
+\begin{itemize}
+  \scriptsize
+  \item \textbf{70,000 high-res portraits} (diverse age, pose, lighting, and attire).
+  \item Uses a \textbf{3-level} hierarchy ($32^2$, $64^2$, $128^2$).
+  \item Tests \textbf{long-range symmetry} (e.g., both eyes having the same color hundreds of pixels apart).
+\end{itemize}
+}
+\end{minipage}
+
+\vspace{1.2em}
+\begin{center}
+\only<4->{%
+\begin{tikzpicture}
+    \node[draw=gray!70, fill=gray!8, rounded corners=4pt, text width=11.5cm, align=center, inner sep=8pt, font=\scriptsize] {
+        \textbf{Why these two?} ImageNet tests \textbf{class diversity}, while $1024\times 1024$ FFHQ tests \textbf{high-resolution coherence}.
+    };
+\end{tikzpicture}
+}
+\end{center}
+\end{frame}
+
+% =========================================================================
+% SLIDE 7: TRAINING DETAILS
+% =========================================================================
+\begin{frame}
+\frametitle<1->{Training Details}
+\framesubtitle<1->{Key hyperparameters from Appendix A (Tables 3--5)}
+
+\begin{center}
+\scriptsize
+\begin{tabular}{|l|c|c|}
+\hline
+\textbf{Setting} & \textbf{ImageNet ($256\times 256$)} & \textbf{FFHQ ($1024\times 1024$)} \\
+\hline
+\only<2->{Latent Grid Sizes} & \only<2->{$32\times 32,\; 64\times 64$} & \only<2->{$32\times 32,\; 64\times 64,\; 128\times 128$} \\
+\hline
+\only<2->{Codebook Size / Dim} & \only<2->{$512$ / $64$} & \only<2->{$512$ / $64$} \\
+\hline
+\only<3->{VQ-VAE ($\beta$ / EMA $\gamma$ / Batch)} & \only<3->{$0.25$ / $0.99$ / $128$} & \only<3->{$0.25$ / $0.99$ / $128$} \\
+\hline
+\only<4->{Prior Layers / Attn (Top)} & \only<4->{20 layers / 4 attn (8 heads)} & \only<4->{20 layers / 4 attn (8 heads)} \\
+\hline
+\only<4->{Prior Batch (Top / Mid / Bot.)} & \only<4->{1024 / -- / 512} & \only<4->{1024 / 512 / 256} \\
+\hline
+\only<5->{Training Steps (VQ / Priors)} & \only<5->{2.21M / 1.60M + 754k} & \only<5->{305k / 237k + 57.4k + 270k} \\
+\hline
+\end{tabular}
+\end{center}
+
+\vspace{0.4em}
+\only<5->{%
+\begin{center}
+\scriptsize\textit{Stage 1 (VQ-VAE) and each Stage 2 prior are trained separately so every model gets full GPU/TPU memory.}
+\end{center}
+}
+\end{frame}
+
+% =========================================================================
+% SLIDE 8: QUALITATIVE RESULTS & MODE DIVERSITY
+% =========================================================================
+\section{Evaluation}
+
+\begin{frame}
+\frametitle<1->{Qualitative Results \& Mode Diversity}
+\framesubtitle<1->{Sharpness and variety on ImageNet and FFHQ}
+
+\begin{minipage}{0.48\textwidth}
+\only<2->{%
+\textbf{ImageNet ($256\times 256$, 2-Level):}
+\begin{itemize}
+  \scriptsize
+  \item Sharp, realistic samples across 1,000 classes (Fig. 4).
+  \item \textbf{More Diverse than BigGAN:} Generates rare angles (like top-down fish and close-up ostrich heads) that BigGAN misses (Fig. 5).
+\end{itemize}
+}
+\end{minipage}
+\hfill
+\begin{minipage}{0.48\textwidth}
+\only<3->{%
+\textbf{FFHQ ($1024\times 1024$, 3-Level):}
+\begin{itemize}
+  \scriptsize
+  \item Uses $32^2, 64^2, 128^2$ code maps (up to $3072\times$ smaller, Fig. 3).
+  \item Keeps \textbf{long-range symmetry} (both eyes match in color) and rare traits like green hair (Fig. 6).
+\end{itemize}
+}
+\end{minipage}
+
+\vspace{1.2em}
+\begin{center}
+\only<4->{%
+\begin{tikzpicture}
+    \node[draw=blue!70!black, fill=blue!6, rounded corners=4pt, text width=11.5cm, align=center, inner sep=8pt, font=\scriptsize] {
+        \textbf{Takeaway:} Splitting global shape and local texture gives sharp faces and wide variety without mode collapse.
+    };
+\end{tikzpicture}
+}
+\end{center}
+\end{frame}
+
+% =========================================================================
+% SLIDE 7: QUANTITATIVE EVALUATION & METRICS
+% =========================================================================
+\begin{frame}
+\frametitle<1->{Quantitative Evaluation \& Metrics}
+\framesubtitle<1->{Generalization (NLL), Diversity (PR, CAS), and Fidelity (FID / FID*)}
+
+\begin{minipage}{0.48\textwidth}
+\centering
+\only<2->{%
+\textbf{\scriptsize Table 1: NLL \& MSE (No Overfitting)}\\[0.3em]
+\scriptsize
+\begin{tabular}{|l|c|c|}
+\hline
+\textbf{Model} & \textbf{Train} & \textbf{Val} \\
+\hline
+Top Prior (NLL) & 3.40 & 3.41 \\
+Bottom Prior (NLL) & 3.45 & 3.45 \\
+VQ Decoder (MSE) & 0.0047 & 0.0050 \\
+\hline
+\end{tabular}
+}
+
+\vspace{1em}
+
+\only<3->{%
+\textbf{\scriptsize Table 2: Classification Accuracy Score (CAS)}\\[0.3em]
+\scriptsize
+\begin{tabular}{|l|c|c|}
+\hline
+\textbf{Training Source} & \textbf{Top-1} & \textbf{Top-5} \\
+\hline
+BigGAN-deep & 42.65\% & 65.92\% \\
+\textbf{VQ-VAE-2} & \textbf{54.83\%} & \textbf{77.59\%} \\
+\textbf{VQ-VAE-2 (recon. test)} & \textbf{58.74\%} & \textbf{80.98\%} \\
+Real Data & 73.09\% & 91.47\% \\
+\hline
+\end{tabular}
+}
+\end{minipage}
+\hfill
+\begin{minipage}{0.48\textwidth}
+\only<4->{%
+\textbf{\scriptsize Key Results (Fig. 7):}
+\begin{itemize}
+  \scriptsize
+  \item \textbf{No Overfitting:} Train and val NLL/MSE are nearly identical (Table 1).
+  \item \textbf{Higher Recall:} Covers more of the real data than BigGAN-deep.
+  \item \textbf{Better CAS:} Classifier trained on VQ-VAE-2 samples beats BigGAN by \textbf{+12.18\%} Top-1.
+  \item \textbf{FID \& FID*:} Classifier filtering drops FID from $\sim 30$ to $\sim 10$. \textbf{FID*} compares samples to VQ reconstructions to ignore minor blur.
+\end{itemize}
+}
+\end{minipage}
+\end{frame}
+
+% =========================================================================
+% SLIDE 8: CONCLUSION & LIMITATIONS + THE END
+% =========================================================================
+\section{Conclusion}
+
+\begin{frame}
+\frametitle<1->{Conclusion \& Limitations}
+\begin{itemize}
+  \item<2-> \textbf{Quality + Variety:} Matches BigGAN sharpness while avoiding mode collapse.
+  \item<3-> \textbf{30$\times$ Faster:} Compressing into discrete codes makes sampling much faster than pixel-space models.
+  \item<4-> \textbf{Limits:} Metrics aren't perfect (visual checks are still needed), and full-scale training needs heavy GPU/TPU compute.
+\end{itemize}
+\end{frame}
+
+\begin{frame}
+\frametitle{The End}
+\begin{center}
+\scalebox{2}{Further Questions?}
+\end{center}
+\end{frame}
+
+\end{document}
