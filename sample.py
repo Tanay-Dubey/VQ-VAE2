@@ -32,7 +32,7 @@ def sample_model(
 
 
 def load_model(model, checkpoint, device):
-    ckpt = torch.load(os.path.join('checkpoint', checkpoint), map_location=device,weights_only=False)
+    ckpt = torch.load(os.path.join('checkpoint', checkpoint), map_location=device, weights_only=False)
 
     if 'args' in ckpt:
         args = ckpt['args']
@@ -97,10 +97,10 @@ def load_classifier(name, device, n_classes=None, ckpt_path=None):
         input_size = 299
         try:
             weights = models.Inception_V3_Weights.DEFAULT if use_pretrained else None
-            clf = models.inception_v3(weights=weights, aux_logits=False)
-        except (AttributeError, TypeError):
+            clf = models.inception_v3(weights=weights)
+        except AttributeError:
             clf = models.inception_v3(pretrained=use_pretrained)
-            clf.aux_logits = False
+        clf.aux_logits = False
         if n_classes is not None and clf.fc.out_features != n_classes:
             clf.fc = torch.nn.Linear(clf.fc.in_features, n_classes)
 

@@ -17,12 +17,12 @@ from sample import load_classifier, load_model, sample_model, score_samples
 def load_inception_extractor(device):
     try:
         inception = models.inception_v3(
-            weights=models.Inception_V3_Weights.DEFAULT, aux_logits=False
+            weights=models.Inception_V3_Weights.DEFAULT
         )
-    except (AttributeError, TypeError):
+    except AttributeError:
         inception = models.inception_v3(pretrained=True)
-        inception.aux_logits = False
 
+    inception.aux_logits = False
     inception = inception.to(device)
     inception.eval()
 
@@ -51,6 +51,8 @@ def extract_inception_stats(inception, feats_buf, images_tensor, batch_size, dev
 
         feats_buf.clear()
         logits = inception(x)
+        if isinstance(logits, tuple):
+            logits = logits[0]
         all_feats.append(feats_buf[0].cpu().numpy())
         all_probs.append(torch.softmax(logits, dim=1).cpu().numpy())
 
@@ -118,6 +120,7 @@ def main():
         '--classifier', type=str, default='resnet50', choices=['resnet50', 'inception_v3']
     )
     parser.add_argument('--classifier_ckpt', type=str, default=None)
+    parser.add_argument('--cache_samples', type=str, default=None)
     parser.add_argument('--out', type=str, default='checkpoint/eval_results.json')
     args = parser.parse_args()
 
@@ -191,60 +194,79 @@ def main():
             ckpt_path=args.classifier_ckpt,
         )
 
-    gen_chunks = []
-    score_chunks = []
-    pred_match_chunks = []
+    if args.cache_samples and os.path.exists(args.cache_samples):
+        print(f'Loading cached generated samples from {args.cache_samples}...')
+        cached = torch.load(args.cache_samples, map_location='cpu')
+        gen_tensor = cached['gen_tensor']
+        gen_clf_acc = cached.get('gen_clf_acc')
+        gen_clf_conf = cached.get('gen_clf_conf')
+    else:
+        gen_chunks = []
+        score_chunks = []
+        pred_match_chunks = []
 
-    mean_t = torch.tensor([0.485, 0.456, 0.406], device=device).view(1, 3, 1, 1)
-    std_t = torch.tensor([0.229, 0.224, 0.225], device=device).view(1, 3, 1, 1)
+        mean_t = torch.tensor([0.485, 0.456, 0.406], device=device).view(1, 3, 1, 1)
+        std_t = torch.tensor([0.229, 0.224, 0.225], device=device).view(1, 3, 1, 1)
 
-    for start in range(0, total_candidates, args.batch):
-        end = min(start + args.batch, total_candidates)
-        cur_batch = end - start
-        cur_labels = all_labels[start:end] if all_labels is not None else None
+        for start in range(0, total_candidates, args.batch):
+            end = min(start + args.batch, total_candidates)
+            cur_batch = end - start
+            cur_labels = all_labels[start:end] if all_labels is not None else None
 
-        top_s = sample_model(
-            model_top, device, cur_batch, [32, 32], args.temp, label=cur_labels
-        )
-        bot_s = sample_model(
-            model_bottom,
-            device,
-            cur_batch,
-            [64, 64],
-            args.temp,
-            condition=top_s,
-            label=cur_labels,
-        )
-        decoded = model_vqvae.decode_code(top_s, bot_s).clamp(-1, 1)
-        gen_chunks.append(decoded.cpu())
-
-        if use_classifier:
-            scores = score_samples(classifier, decoded, cur_labels, clf_size)
-            score_chunks.append(scores.cpu())
-
-            clf_in = F.interpolate(
-                (decoded + 1) * 0.5,
-                size=(clf_size, clf_size),
-                mode='bilinear',
-                align_corners=False,
+            top_s = sample_model(
+                model_top, device, cur_batch, [32, 32], args.temp, label=cur_labels
             )
-            clf_in = (clf_in - mean_t) / std_t
-            preds = classifier(clf_in).argmax(dim=1)
-            pred_match_chunks.append((preds == cur_labels).cpu())
+            bot_s = sample_model(
+                model_bottom,
+                device,
+                cur_batch,
+                [64, 64],
+                args.temp,
+                condition=top_s,
+                label=cur_labels,
+            )
+            decoded = model_vqvae.decode_code(top_s, bot_s).clamp(-1, 1)
+            gen_chunks.append(decoded.cpu())
 
-    gen_tensor = torch.cat(gen_chunks, dim=0)
-    gen_clf_acc = None
-    gen_clf_conf = None
-    if use_classifier:
-        all_scores = torch.cat(score_chunks, dim=0)
-        all_matches = torch.cat(pred_match_chunks, dim=0)
-        if args.reject_rate > 0.0:
-            keep_idx = torch.topk(all_scores, k=args.n_samples).indices
-            gen_tensor = gen_tensor[keep_idx]
-            all_scores = all_scores[keep_idx]
-            all_matches = all_matches[keep_idx]
-        gen_clf_acc = float(all_matches.float().mean().item())
-        gen_clf_conf = float(all_scores.mean().item())
+            if use_classifier:
+                scores = score_samples(classifier, decoded, cur_labels, clf_size)
+                score_chunks.append(scores.cpu())
+
+                clf_in = F.interpolate(
+                    (decoded + 1) * 0.5,
+                    size=(clf_size, clf_size),
+                    mode='bilinear',
+                    align_corners=False,
+                )
+                clf_in = (clf_in - mean_t) / std_t
+                preds = classifier(clf_in).argmax(dim=1)
+                pred_match_chunks.append((preds == cur_labels).cpu())
+
+        gen_tensor = torch.cat(gen_chunks, dim=0)
+        gen_clf_acc = None
+        gen_clf_conf = None
+        if use_classifier:
+            all_scores = torch.cat(score_chunks, dim=0)
+            all_matches = torch.cat(pred_match_chunks, dim=0)
+            if args.reject_rate > 0.0:
+                keep_idx = torch.topk(all_scores, k=args.n_samples).indices
+                gen_tensor = gen_tensor[keep_idx]
+                all_scores = all_scores[keep_idx]
+                all_matches = all_matches[keep_idx]
+            gen_clf_acc = float(all_matches.float().mean().item())
+            gen_clf_conf = float(all_scores.mean().item())
+
+        if args.cache_samples:
+            os.makedirs(os.path.dirname(args.cache_samples) or '.', exist_ok=True)
+            torch.save(
+                {
+                    'gen_tensor': gen_tensor,
+                    'gen_clf_acc': gen_clf_acc,
+                    'gen_clf_conf': gen_clf_conf,
+                },
+                args.cache_samples,
+            )
+            print(f'Saved generated samples cache -> {args.cache_samples}')
 
     inception, feats_buf, handle = load_inception_extractor(device)
     real_feats, _ = extract_inception_stats(

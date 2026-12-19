@@ -24,6 +24,41 @@ sorting=none
 \usepackage{multirow}
 \usepackage{graphicx} % for \resizebox
 
+\definecolor{canvasbg}{RGB}{244,245,246}
+\definecolor{dotgray}{RGB}{205,210,215}
+\definecolor{linegray}{RGB}{115,120,126}
+\definecolor{ink}{RGB}{35,40,46}
+\definecolor{accent}{RGB}{217,119,6}
+\definecolor{lossred}{RGB}{190,45,70}
+
+% 3x3 stacked feature-map / code-grid macro
+\newcommand{\gridstack}[4]{% #1=name, #2=at-pos, #3=label, #4=shift
+  \begin{scope}[shift={#2}, xshift={#4}]
+    \foreach \layer in {2,1,0}{
+      \pgfmathsetmacro{\ox}{\layer*0.11}
+      \pgfmathsetmacro{\oy}{\layer*0.11}
+      \fill[white] (\ox,\oy) rectangle ++(0.72,0.72);
+      \draw[linegray, thin] (\ox,\oy) rectangle ++(0.72,0.72);
+      \foreach \g in {0.24,0.48}{
+        \draw[linegray!70, very thin] (\ox+\g,\oy) -- ++(0,0.72);
+        \draw[linegray!70, very thin] (\ox,\oy+\g) -- ++(0.72,0);
+      }
+    }
+    \node[anchor=north, font=\scriptsize\sffamily, text=ink] at (0.47,-0.08) {#3};
+  \end{scope}
+}
+
+% Vertical codebook strip macro
+\newcommand{\codebook}[3]{% #1=name, #2=pos, #3=label
+  \begin{scope}[shift={#2}]
+    \draw[linegray, fill=white, rounded corners=1pt] (0,0) rectangle (1.15,1.85);
+    \foreach \x in {0.14,0.28,0.42,0.98}{
+      \draw[linegray!80, thin] (\x,0) -- ++(0,1.85);
+    }
+    \node[anchor=north, font=\scriptsize\sffamily, text=ink] at (0.575,-0.08) {#3};
+  \end{scope}
+}
+
 \title[VQ-VAE-2]{VQ-VAE-2}
 \subtitle{Generating Diverse High-Fidelity Images with VQ-VAE-2}
 \author[Dubey]{Tanay Dubey}
@@ -135,99 +170,280 @@ sorting=none
 % =========================================================================
 \section{VQ-VAE-2 \& PixelSNAIL Architectures}
 
-\begin{frame}
-\frametitle<1->{VQ-VAE-2 Architecture, Flowchart \& Training}
-\framesubtitle<1->{Two-level compression and how discrete codes are trained}
-
-\begin{minipage}{0.53\textwidth}
+\begin{frame}[fragile]{VQ-VAE-2 Training Diagram}
 \centering
-\begin{tikzpicture}[scale=0.80, transform shape,
-    b/.style={draw=gray!80, fill=white, rounded corners=3pt, minimum width=1.55cm, minimum height=0.65cm, align=center, font=\scriptsize\bfseries},
-    vq/.style={b, draw=orange!85!black, fill=orange!18},
-    arr/.style={-{Stealth[scale=0.9]}, thick, gray!85}
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+    >=Latex,
+    box/.style={draw=linegray, fill=white, rounded corners=1.5pt, minimum width=1.25cm, minimum height=2.05cm, align=center, font=\scriptsize\sffamily, text=ink},
+    arr/.style={-{Latex[length=2.2mm]}, semithick, draw=linegray},
+    condarr/.style={-{Latex[length=2.2mm]}, semithick, dotted, draw=lossred},
+    losslbl/.style={font=\tiny\sffamily, text=lossred, align=center}
 ]
-    \node[b, fill=gray!12] (x) at (0, -2.2) {Input $x$\\$256\times 256$};
-    \node[b] (eb) at (2.1, -2.2) {$E_{\text{bottom}}$\\($\downarrow 4\times$)};
-    \node[b] (et) at (2.1, 0) {$E_{\text{top}}$\\($\downarrow 2\times$)};
-    \node[vq] (vqt) at (4.2, 0) {VQ Top\\$32\times 32$};
-    \node[b] (dt) at (4.2, -1.1) {Up\\($\uparrow 2\times$)};
-    \node[vq] (vqb) at (4.2, -2.2) {VQ Bot.\\$64\times 64$};
-    \node[b, draw=blue!80!black, fill=blue!12] (dec) at (6.3, -1.1) {Decoder\\$D(e_t,e_b)$};
-    \node[b, draw=green!65!black, fill=green!14] (xh) at (6.3, -2.2) {Recon $\hat{x}$\\$256\times 256$};
 
-    \draw[arr] (x) -- (eb);
-    \draw[arr] (eb) -- (et);
-    \draw[arr] (et) -- (vqt);
-    \draw[arr] (vqt) -- (dt);
-    \draw[arr] (dt) -- (vqb);
-    \draw[arr] (eb) -- node[below, font=\tiny] {concat} (vqb);
-    \draw[arr] (vqt.east) -| (dec.north);
-    \draw[arr] (vqb.east) -| (dec.south);
-    \draw[arr] (dec) -- (xh);
-\end{tikzpicture}
-\end{minipage}
-\hfill
-\begin{minipage}{0.44\textwidth}
-\scriptsize
-\begin{itemize}
-  \item<2-> \textbf{Quantize:} Picks the nearest codebook vector ($K=512$, dim $=64$).
-  \item<3-> \textbf{Bottom Uses Top:} $E_{\text{bot}}(x, e_{\text{top}})$ combines pixels and top codes so each level learns different details.
-  \item<4-> \textbf{Loss:} $\|x-D(e)\|_2^2 + \|sg[E(x)]-e\|_2^2 + \beta\|sg[e]-E(x)\|_2^2$ ($\beta=0.25$).
-  \item<5-> \textbf{EMA + Straight-Through:} Codebook updates via moving averages ($\gamma=0.99$); gradients skip $\arg\min$ straight to encoder.
-\end{itemize}
-\end{minipage}
+% Fixed bounding box so overlays don't shift or rescale across steps
+\useasboundingbox (0,-3.4) rectangle (14.8,3.6);
 
-\only<1->{%
-\begin{textblock*}{\paperwidth}(0.68\paperwidth,0.90\paperheight)
-    {\tiny\color{gray}Source: \href{https://arxiv.org/abs/1906.00446}{Razavi et al., 2019 (Fig. 2a \& Sec. 2.1)}}
-\end{textblock*}
+% Subtle dot-grid background
+\foreach \x in {0,0.35,...,14.8}{
+  \foreach \y in {-3.4,-3.05,...,3.4}{
+    \fill[dotgray] (\x,\y) circle (0.35pt);
+  }
+}
+
+% --- Step 1: Input Image, Encoder, 64x64 ---
+\visible<1->{
+  \node[draw=linegray!60, fill=white, minimum size=1.45cm, inner sep=1pt, align=center] (img_in) at (0.85,0) {%
+    \IfFileExists{butterfly.png}{\includegraphics[width=1.4cm,height=1.4cm]{butterfly.png}}{\scriptsize\sffamily Input\\Image}%
+  };
+  \node[box] (enc) at (2.8,0) {Encoder};
+  \draw[arr] (img_in.east) -- (enc.west);
+
+  \gridstack{feat_b}{(4.45,-1.35)}{64$\times$64}{0pt}
+  \draw[arr] (enc.east) -- (4.40,-1.0);
+  \draw[arr] (4.92,-0.95) -- (6.92,-1.35);
+}
+
+% --- Step 2: 64x64 -> Encoder (top branch) -> 32x32 ---
+\visible<2->{
+  \draw[arr, dashed] (4.45,-1.0) -- ++(-0.55,0) |- ([yshift=0.55cm]enc.north) -- node[above, font=\tiny\sffamily, text=linegray] {enc\_t} (2.8,2.25) -| (4.92,1.72);
+  \gridstack{feat_t}{(4.45,0.95)}{32$\times$32}{0pt}
+}
+
+% --- Step 3: Top codebook and resulting 32x32 quantized feature map ---
+\visible<3->{
+  \codebook{cb_t}{(6.95,1.15)}{0, 1, 2 \dots\dots\dots\dots 511}
+  \draw[arr] (5.42,1.45) -- (6.92,1.95);
+
+  \gridstack{q_t}{(9.15,0.95)}{32$\times$32}{0pt}
+  \draw[arr] (8.13,1.95) -- (9.10,1.45);
+
+  \node[losslbl, anchor=south] at (7.52,3.25) {EMA updates + \texttt{diff} (commitment)};
+}
+
+% --- Step 4: Red dotted conditioning arrow, plus sign, bottom codebook & 64x64 map ---
+\visible<4->{
+  \node[draw=ink, fill=white, circle, inner sep=1pt, font=\scriptsize\bfseries] (plus) at (4.15,-0.55) {+};
+  \draw[condarr] (9.62,0.88) -- ++(0,-0.42) -- ++(-5.47,0) -- (plus.north);
+  \draw[arr] (plus.south) -- (4.45,-0.98);
+
+  \codebook{cb_b}{(6.95,-2.15)}{0, 1, 2 \dots\dots\dots\dots 511}
+  \gridstack{q_b}{(9.15,-1.35)}{64$\times$64}{0pt}
+  \draw[arr] (8.13,-1.35) -- (9.10,-0.95);
+}
+
+% --- Step 5: Decoder, output image, reconstruction loss ---
+\visible<5->{
+  \node[box] (dec) at (11.75,0) {Decoder};
+  \draw[arr] (10.12,1.45) -- (dec.north west);
+  \draw[arr] (10.12,-0.95) -- (dec.south west);
+
+  \node[draw=linegray!60, fill=white, minimum size=1.45cm, inner sep=1pt, align=center] (img_out) at (13.7,0) {%
+    \IfFileExists{butterfly.png}{\includegraphics[width=1.4cm,height=1.4cm]{butterfly.png}}{\scriptsize\sffamily Recon\\Image}%
+  };
+  \draw[arr] (dec.east) -- (img_out.west);
+
+  \node[losslbl, anchor=north] at (12.7,-1.65) {Recon loss $\|x-\hat{x}\|_2^2$\\(\texttt{diff} \& EMA in VQ)};
+}
+
+\end{tikzpicture}%
 }
 \end{frame}
 
+
+\begin{frame}[fragile]{VQ-VAE-2: Training Losses}
+\begin{itemize}[<+->]
+  \item \textbf{Reconstruction Loss (Decoder):} Measures pixel-level fidelity between the input image $x$ and reconstructed image $\hat{x}$ using MSE (L2):
+  $$\mathcal{L}_{\text{rec}} = \|x - \hat{x}\|_2^2$$
+  \item \textbf{Commitment Loss (\texttt{diff}):} Prevents encoder outputs $z_e$ from growing arbitrarily and keeps them close to their assigned codebook vectors $e$ (with stop-gradient $\mathrm{sg}[\cdot]$):
+  $$\mathcal{L}_{\text{commit}} = \beta \,\|z_e - \mathrm{sg}[e]\|_2^2$$
+  \item \textbf{Codebook / EMA Updates:} Instead of a gradient-based codebook loss, vectors are updated via Exponential Moving Averages of cluster counts $N_k$ and embedding sums $m_k$ (with decay $\gamma$):
+  $$N_k \leftarrow \gamma N_k + (1 - \gamma) n_k, \quad m_k \leftarrow \gamma m_k + (1 - \gamma)\sum_{i \in I_k} z_{e,i}, \quad e_k \leftarrow \frac{m_k}{N_k}$$
+\end{itemize}
+\end{frame}
+
+
+
+
+\begin{frame}[fragile]{Extracted Codebook Indices (Saved in Database)}
+\centering
+\resizebox{0.96\linewidth}{0.76\textheight}{%
+\begin{tikzpicture}[
+    >=Latex,
+    arr/.style={-{Latex[length=2.8mm]}, thick, draw=linegray},
+    condarr/.style={-{Latex[length=2.8mm]}, thick, dotted, draw=lossred}
+]
+
+% Full-width dot-grid background matching 16:9 aspect ratio
+\foreach \x in {0,0.45,...,14.4}{
+  \foreach \y in {-3.5,-3.05,...,3.2}{
+    \fill[dotgray] (\x,\y) circle (0.35pt);
+  }
+}
+
+% Top & Bottom codebook strips (left side, spaced vertically to fit 16:9)
+\codebook{cb_t}{(1.4,0.85)}{0, 1, 2 \dots\dots\dots\dots 511}
+\codebook{cb_b}{(1.4,-2.55)}{0, 1, 2 \dots\dots\dots\dots 511}
+
+% Top 32x32 grid (right side)
+\begin{scope}[shift={(9.6,0.65)}]
+  \foreach \layer in {2,1}{
+    \pgfmathsetmacro{\ox}{\layer*0.16}
+    \pgfmathsetmacro{\oy}{\layer*0.16}
+    \fill[white] (\ox,\oy) rectangle ++(1.65,1.65);
+    \draw[linegray, thin] (\ox,\oy) rectangle ++(1.65,1.65);
+  }
+  \fill[white] (0,0) rectangle (1.65,1.65);
+  \draw[linegray, thin] (0,0) rectangle (1.65,1.65);
+  \foreach \g in {0.55,1.10}{
+    \draw[linegray!70, very thin] (\g,0) -- ++(0,1.65);
+    \draw[linegray!70, very thin] (0,\g) -- ++(1.65,0);
+  }
+  \node[font=\scriptsize\sffamily, text=ink] at (0.275,1.375) {142};
+  \node[font=\scriptsize\sffamily, text=ink] at (0.825,1.375) {087};
+  \node[font=\scriptsize\sffamily, text=ink] at (1.375,1.375) {491};
+  \node[font=\scriptsize\sffamily, text=ink] at (0.275,0.825) {019};
+  \node[font=\scriptsize\sffamily, text=ink] at (0.825,0.825) {318};
+  \node[font=\scriptsize\sffamily, text=ink] at (1.375,0.825) {204};
+  \node[font=\scriptsize\sffamily, text=ink] at (0.275,0.275) {405};
+  \node[font=\scriptsize\sffamily, text=ink] at (0.825,0.275) {112};
+  \node[font=\scriptsize\sffamily, text=ink] at (1.375,0.275) {508};
+  \node[anchor=north, font=\small\sffamily, text=ink] at (0.98,-0.12) {32$\times$32};
+\end{scope}
+
+% Bottom 64x64 grid (right side)
+\begin{scope}[shift={(9.6,-2.75)}]
+  \foreach \layer in {2,1}{
+    \pgfmathsetmacro{\ox}{\layer*0.16}
+    \pgfmathsetmacro{\oy}{\layer*0.16}
+    \fill[white] (\ox,\oy) rectangle ++(1.65,1.65);
+    \draw[linegray, thin] (\ox,\oy) rectangle ++(1.65,1.65);
+  }
+  \fill[white] (0,0) rectangle (1.65,1.65);
+  \draw[linegray, thin] (0,0) rectangle (1.65,1.65);
+  \foreach \g in {0.55,1.10}{
+    \draw[linegray!70, very thin] (\g,0) -- ++(0,1.65);
+    \draw[linegray!70, very thin] (0,\g) -- ++(1.65,0);
+  }
+  \node[font=\scriptsize\sffamily, text=ink] at (0.275,1.375) {273};
+  \node[font=\scriptsize\sffamily, text=ink] at (0.825,1.375) {004};
+  \node[font=\scriptsize\sffamily, text=ink] at (1.375,1.375) {366};
+  \node[font=\scriptsize\sffamily, text=ink] at (0.275,0.825) {459};
+  \node[font=\scriptsize\sffamily, text=ink] at (0.825,0.825) {181};
+  \node[font=\scriptsize\sffamily, text=ink] at (1.375,0.825) {092};
+  \node[font=\scriptsize\sffamily, text=ink] at (0.275,0.275) {330};
+  \node[font=\scriptsize\sffamily, text=ink] at (0.825,0.275) {501};
+  \node[font=\scriptsize\sffamily, text=ink] at (1.375,0.275) {063};
+  \node[anchor=north, font=\small\sffamily, text=ink] at (0.98,-0.12) {64$\times$64};
+\end{scope}
+
+% Arrows from codebooks to index maps
+\draw[arr] (2.65,1.78) -- (9.50,1.48);
+\draw[arr] (2.65,-1.62) -- (9.50,-1.92);
+
+% Dotted conditioning cue from top map
+\draw[condarr] (10.42,0.58) -- (10.42,-0.15) -- (0.85,-0.15);
+
+% Dotted bounding box around both feature maps + small title
+\draw[dotted, very thick, draw=accent, rounded corners=4pt]
+  (9.22,-3.40) rectangle (11.95,2.85);
+\node[fill=canvasbg, inner sep=3pt, font=\small\sffamily\bfseries, text=accent, anchor=south]
+  at (10.585,2.85) {Saved in a database};
+
+\end{tikzpicture}%
+}
+\end{frame}
 % =========================================================================
 % SLIDE 5: PIXELSNAIL PRIOR ARCHITECTURE & FLOWCHART
 % =========================================================================
-\begin{frame}
-\frametitle<1->{PixelSNAIL Prior Architecture \& Flowchart}
-\framesubtitle<1->{Generating top and bottom codes one token at a time}
-
-\begin{minipage}{0.44\textwidth}
+\begin{frame}[fragile]{PixelSNAIL Training (Parallel Teacher Forcing)}
 \centering
-\begin{tikzpicture}[scale=0.80, transform shape,
-    b/.style={draw=gray!80, fill=white, rounded corners=3pt, minimum width=3.4cm, minimum height=0.62cm, align=center, font=\scriptsize\bfseries},
-    topb/.style={b, draw=blue!80!black, fill=blue!12},
-    botb/.style={b, draw=cyan!80!black, fill=cyan!12},
-    arr/.style={-{Stealth[scale=0.9]}, thick, gray!85}
+\begin{tikzpicture}[
+    scale=0.82,
+    transform shape,
+    >=Latex,
+    box/.style={draw=linegray, fill=white, rounded corners=2pt, align=center, font=\scriptsize\sffamily, text=ink},
+    arr/.style={-{Latex[length=2.2mm]}, semithick, draw=linegray},
+    condarr/.style={-{Latex[length=2.2mm]}, semithick, dashed, draw=accent},
+    lossarr/.style={-{Latex[length=2.2mm]}, semithick, draw=lossred}
 ]
-    \node[b, draw=orange!85!black, fill=orange!18] (lbl) at (0, 2.2) {Class Label $y$};
-    \node[topb] (ptop) at (0, 1.0) {Top Prior ($32\times 32$)\\Causal Conv + Self-Attention};
-    \node[b, fill=gray!12] (etop) at (0, -0.25) {Sampled $e_{\text{top}}$ ($32\times 32$)};
-    \node[botb] (cond) at (0, -1.35) {Conditioning Stack (20 ResBlocks)};
-    \node[botb] (pbot) at (0, -2.5) {Bottom Prior ($64\times 64$)\\Causal Conv Only (No Attention)};
 
-    \draw[arr] (lbl) -- (ptop);
-    \draw[arr] (ptop) -- (etop);
-    \draw[arr] (etop) -- (cond);
-    \draw[arr] (cond) -- (pbot);
-    \draw[arr, dashed] (lbl.east) -- ++(0.9,0) |- (pbot.east);
-\end{tikzpicture}
-\end{minipage}
-\hfill
-\begin{minipage}{0.53\textwidth}
-\scriptsize
-\begin{itemize}
-  \item<2-> \textbf{Step-by-Step Prediction:} Predicts each code token from all earlier tokens in raster order.
-  \item<3-> \textbf{Top Prior ($32\times 32$):} Uses self-attention (8 heads) so far-apart regions (like left \& right eyes) match.
-  \item<4-> \textbf{Bottom Prior ($64\times 64$):} Drops attention to save memory; guided by the top code through a deep conditioning stack.
-  \item<5-> \textbf{Trained Separately:} Each prior uses 100\% of GPU memory on its own.
-\end{itemize}
-\end{minipage}
+% Lock bounding box so overlays never shift or rescale
+\useasboundingbox (-0.4,-2.6) rectangle (15.2,2.9);
 
-\only<1->{%
-\begin{textblock*}{\paperwidth}(0.68\paperwidth,0.90\paperheight)
-    {\tiny\color{gray}Source: \href{https://arxiv.org/abs/1906.00446}{Razavi et al., 2019 (Fig. 2b \& Sec. 3.2)}}
-\end{textblock*}
+% --- Step 1: Indices map & Class One-hot Encoding ---
+\visible<1->{
+  \begin{scope}[shift={(0.4,0.1)}]
+    \foreach \r in {0,1,2}{
+      \foreach \c in {0,1,2}{
+        \draw[linegray, fill=white, rounded corners=1pt] (\c*0.62,\r*0.62) rectangle ++(0.58,0.58);
+      }
+    }
+    \node[anchor=north, font=\scriptsize\sffamily, text=ink] at (0.93,-0.12) {Top (32$\times$32) or Bottom (64$\times$64)};
+  \end{scope}
+
+  \node[box, minimum width=2.5cm, minimum height=0.65cm] (cls) at (1.33,-1.65) {Class One-hot Encoding};
+  \node[box, fill=canvasbg, dashed, draw=accent, minimum width=2.5cm, minimum height=0.58cm, text=accent] (cond) at (1.33,2.35) {Bottom only: \texttt{condition=top}};
 }
+
+% --- Step 2: PixelSNAIL box & input arrows ---
+\visible<2->{
+  \node[box, minimum width=3.4cm, minimum height=2.3cm, font=\small\sffamily] (ps) at (6.6,0.25) {%
+    \textbf{PixelSNAIL}\\
+    \scriptsize (Causal Masked Prior)\\
+    \tiny Parallel forward pass
+  };
+
+  \draw[arr] (2.32,1.05) -- (ps.west |- 0,0.65);
+  \draw[arr] (cls.east) -- (ps.west |- 0,-0.45);
+  \draw[condarr] (cond.east) -| ([xshift=-0.6cm]ps.north);
+}
+
+% --- Step 3: Predicted logits, ground truth, and loss ---
+\visible<3->{
+  \begin{scope}[shift={(10.0,0.1)}]
+    \foreach \r in {0,1,2}{
+      \foreach \c in {0,1,2}{
+        \draw[linegray, fill=white, rounded corners=1pt] (\c*0.62,\r*0.62) rectangle ++(0.58,0.58);
+      }
+    }
+    \foreach \c/\v in {0/101,1/140,2/450}{ \node[font=\tiny\sffamily, text=ink] at (\c*0.62+0.29,2*0.62+0.29) {\v}; }
+    \foreach \c/\v in {0/257,1/248,2/342}{ \node[font=\tiny\sffamily, text=ink] at (\c*0.62+0.29,1*0.62+0.29) {\v}; }
+    \foreach \c/\v in {0/400,1/52,2/215}{  \node[font=\tiny\sffamily, text=ink] at (\c*0.62+0.29,0.29) {\v}; }
+    \draw[linegray, fill=lossred!80, rounded corners=1pt] (2*0.62,2*0.62) rectangle ++(0.58,0.58);
+    \node[font=\tiny\sffamily, text=white] at (2*0.62+0.29,2*0.62+0.29) {$\hat{z}$};
+    \node[anchor=north, font=\scriptsize\sffamily, text=ink] at (0.93,-0.12) {Predicted Logits};
+  \end{scope}
+
+  \draw[arr] (ps.east) -- (9.92,0.85);
+
+  \begin{scope}[shift={(13.1,0.1)}]
+    \foreach \r in {0,1,2}{
+      \foreach \c in {0,1,2}{
+        \draw[linegray, fill=white, rounded corners=1pt] (\c*0.62,\r*0.62) rectangle ++(0.58,0.58);
+      }
+    }
+    \foreach \c/\v in {0/101,1/140,2/450}{ \node[font=\tiny\sffamily, text=ink] at (\c*0.62+0.29,2*0.62+0.29) {\v}; }
+    \foreach \c/\v in {0/257,1/248,2/342}{ \node[font=\tiny\sffamily, text=ink] at (\c*0.62+0.29,1*0.62+0.29) {\v}; }
+    \foreach \c/\v in {0/400,1/52,2/215}{  \node[font=\tiny\sffamily, text=ink] at (\c*0.62+0.29,0.29) {\v}; }
+    \node[anchor=north, font=\scriptsize\sffamily, text=ink] at (0.93,-0.12) {Ground Truth};
+  \end{scope}
+
+  \draw[lossarr] (11.95,2.15) -- node[above, font=\scriptsize\sffamily, text=lossred] {Cross-Entropy / NLL} (13.05,2.15);
+
+}
+
+\end{tikzpicture}
+\end{frame}
+
+\begin{frame}[fragile]
+\frametitle<+->{PixelSNAIL: Training Loss}
+\begin{itemize}[<+->]
+  \item \textbf{Cross-Entropy / NLL Loss:} With one-hot target $p$ and predicted probabilities $q = \mathrm{softmax}(z)$ over $K = 512$ codes:
+  $$\mathcal{L}_{\text{CE}} = -\sum_{i,j} \sum_{c=0}^{K-1} p_{i,j,c} \log q_{i,j,c} = -\sum_{i,j} \log q_{i,j,\,y_{i,j}}$$
+  \item \textbf{Total Prior Loss:} Sum of the cross-entropy losses over both independent priors (with optional class conditioning and top-grid conditioning on the bottom prior):
+  $$\mathcal{L}_{\text{prior}} = \mathcal{L}_{\text{CE}}^{\text{top}} + \mathcal{L}_{\text{CE}}^{\text{bottom}}$$
+\end{itemize}
 \end{frame}
 
 % =========================================================================
@@ -412,7 +628,7 @@ Real Data & 73.09\% & 91.47\% \\
 % =========================================================================
 % SLIDE 8: CONCLUSION & LIMITATIONS + THE END
 % =========================================================================
-\section{Conclusion}
+\section{My Implementation}
 
 \begin{frame}
 \frametitle<1->{Conclusion \& Limitations}
